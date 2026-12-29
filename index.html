@@ -1319,12 +1319,8 @@ function doPost(e) {
         { id: "loc-2", name: "ใส่ตู้จดหมาย / Mailbox", requirePhone: false },
         { id: "loc-3", name: "ฝากใส่ตู้ HIVE BOX", requirePhone: true }
       ],
-      announcements: [
-        { id: "ann-default-1", title: "ยินดีต้อนรับสู่ระบบแจ้งรับพัสดุนิติบุคคล", imageUrl: "https://images.unsplash.com/photo-1545324418-cc1a3fa10c00?w=1200&auto=format&fit=crop&q=80" }
-      ],
-      textAnnouncements: [
-        { id: "txt-1", message: "📢 ประกาศจากนิติบุคคล: กรุณารับพัสดุภายใน 3 วันทำการ เพื่อความสะดวกรวดเร็วในการจัดเก็บ" }
-      ],
+      announcements: [],
+      textAnnouncements: [],
       admins: [
         { id: "adm-1", username: "admin", password: "1234", displayName: "ธุรการนิติบุคคล", role: "Super Admin", active: true }
       ],
@@ -1780,10 +1776,11 @@ function doPost(e) {
       saveStateToStorage(true);
       renderAll();
 
+      // แสดงกล่องรายการล่าสุดค้างไว้ 10 วินาที แล้วซ่อนอัตโนมัติ
       clearTimeout(latestBoxHideTimer);
       latestBoxHideTimer = setTimeout(() => {
         dismissLatestSubmissionBox();
-      }, 15000);
+      }, 10000);
 
       houseInput.value = "";
       locSelect.value = "";
@@ -1816,6 +1813,7 @@ function doPost(e) {
       appState.latestSubmittedRequest = null;
       const box = document.getElementById("latestRequestBlueBox");
       if (box) box.classList.add("hidden");
+      saveStateToStorage(false);
     }
 
     function renderLatestSubmissionCard() {
@@ -2648,6 +2646,7 @@ function doPost(e) {
       const file = document.getElementById("annFileInput").files[0];
 
       const commitSave = imgUrl => {
+        if (!Array.isArray(appState.announcements)) appState.announcements = [];
         if (editId) {
           const ann = appState.announcements.find(a => a.id === editId);
           if (ann) {
@@ -2655,10 +2654,14 @@ function doPost(e) {
             if (imgUrl) ann.imageUrl = imgUrl;
           }
         } else {
+          if (!imgUrl) {
+            showNoticeModal("กรุณาใส่รูปภาพ", "โปรดวางลิงก์รูปภาพ (Image URL) หรือเลือกไฟล์ภาพอัปโหลด");
+            return;
+          }
           appState.announcements.push({
             id: "ann-" + Date.now(),
             title,
-            imageUrl: imgUrl || "https://images.unsplash.com/photo-1545324418-cc1a3fa10c00?w=1200&auto=format&fit=crop&q=80"
+            imageUrl: imgUrl
           });
         }
         resetAnnouncementForm();
@@ -2727,6 +2730,7 @@ function doPost(e) {
       const message = sanitizeInput(document.getElementById("textAnnMessageInput").value);
       if (!message) return;
 
+      if (!Array.isArray(appState.textAnnouncements)) appState.textAnnouncements = [];
       if (editId) {
         const item = appState.textAnnouncements.find(t => t.id === editId);
         if (item) item.message = message;
@@ -2916,11 +2920,14 @@ function doPost(e) {
     }
 
     function handleSaveGasUrl(pullAfter = false) {
-      appState.gasUrl = sanitizeInput(document.getElementById("gasUrlInput").value);
+      const g1 = document.getElementById("gasUrlInput");
+      const rawUrl = g1 ? g1.value : "";
+      appState.gasUrl = String(rawUrl || "").trim();
       saveStateToStorage(false);
       updateSyncStatusUI();
       updateShareableLinksUI();
-      if (pullAfter) {
+      showToast("💾 บันทึกลิงก์ Google Apps Script เรียบร้อยแล้ว");
+      if (pullAfter && appState.gasUrl) {
         fetchFromGoogleSheetsCloud(true);
       }
     }
@@ -3026,6 +3033,8 @@ function doPost(e) {
         return;
       }
       isPushingToCloud = true;
+      appState.lastUpdated = Date.now();
+      lastLocalMutationTs = appState.lastUpdated;
       try {
         await fetchWithTimeout(appState.gasUrl, {
           method: "POST",
@@ -3043,7 +3052,7 @@ function doPost(e) {
       } finally {
         setTimeout(() => {
           isPushingToCloud = false;
-        }, 1200);
+        }, 2500);
       }
     }
 
@@ -3052,13 +3061,16 @@ function doPost(e) {
         if (manual) showNoticeModal("โหมดออฟไลน์", "ยังไม่ได้ตั้งค่า Google Apps Script Web App URL ระบบกำลังบันทึกข้อมูลในเครื่อง");
         return;
       }
-      if (!manual && !forceInitialPull && (isPushingToCloud || (Date.now() - lastLocalMutationTs < 10000))) {
+      // ป้องกันไม่ให้รอบซิงค์อัตโนมัติดึงข้อมูลเก่ามาทับข้อมูลที่เพิ่งแก้ไขในเครื่องภายใน 25 วินาที
+      if (!manual && !forceInitialPull && (isPushingToCloud || (Date.now() - lastLocalMutationTs < 25000))) {
         return;
       }
       const reqStartTs = Date.now();
       try {
         const sep = appState.gasUrl.includes("?") ? "&" : "?";
-        const res = await fetchWithTimeout(`${appState.gasUrl}${sep}action=get_state&t=${Date.now()}`, {}, 10000);
+        const res = await fetchWithTimeout(`${appState.gasUrl}${sep}action=get_state&t=${Date.now()}`, {
+          cache: "no-store"
+        }, 10000);
         if (!res.ok) throw new Error(`HTTP ${res.status}: เซิร์ฟเวอร์ตอบกลับผิดพลาด`);
         const text = await res.text();
         let json;
@@ -3229,11 +3241,21 @@ function doPost(e) {
 
     function handleSaveTelegramConfig(e) {
       e.preventDefault();
-      const cleanChatId = cleanTelegramChatId(document.getElementById("tgChatIdInput").value);
-      appState.telegram.botToken = sanitizeInput(document.getElementById("tgBotTokenInput").value);
+      if (!appState.telegram || typeof appState.telegram !== "object") {
+        appState.telegram = { botToken: "", chatId: "", enabled: true, connected: false };
+      }
+      const tokenEl = document.getElementById("tgBotTokenInput");
+      const chatEl = document.getElementById("tgChatIdInput");
+      const chkEl = document.getElementById("tgEnableCheck");
+
+      const cleanToken = String(tokenEl ? tokenEl.value : "").trim();
+      const cleanChatId = cleanTelegramChatId(chatEl ? chatEl.value : "");
+
+      appState.telegram.botToken = cleanToken;
       appState.telegram.chatId = cleanChatId;
-      document.getElementById("tgChatIdInput").value = cleanChatId;
-      appState.telegram.enabled = document.getElementById("tgEnableCheck").checked;
+      appState.telegram.enabled = chkEl ? chkEl.checked : true;
+
+      if (chatEl) chatEl.value = cleanChatId;
       saveStateToStorage(true);
       renderAll();
       showNoticeModal("บันทึกสำเร็จ", "บันทึกการตั้งค่า Telegram Bot เรียบร้อยแล้ว");
@@ -3894,7 +3916,6 @@ function doPost(e) {
           initialPortalMode = "admin";
         }
       } catch (e) {}
-      appState.latestSubmittedRequest = null;
 
       const today = getTodayDateString();
       if (document.getElementById("dashInputDate")) document.getElementById("dashInputDate").value = today;
