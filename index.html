@@ -2933,18 +2933,18 @@ function doPost(e) {
     }
 
     function buildShareableResidentUrl(customGasUrl = null) {
-      const baseUrl = window.location.origin + window.location.pathname;
-      const gas = (customGasUrl !== null ? customGasUrl : (appState.gasUrl || "")).trim();
-      if (gas && gas.startsWith("https://")) {
+      const baseUrl = window.location.href.split("?")[0].split("#")[0];
+      const gas = String(customGasUrl !== null ? customGasUrl : (appState.gasUrl || "")).trim();
+      if (gas && (gas.startsWith("https://") || gas.startsWith("http://"))) {
         return `${baseUrl}?mode=resident&gas=${encodeURIComponent(gas)}`;
       }
       return `${baseUrl}?mode=resident`;
     }
 
     function buildShareableAdminUrl(customGasUrl = null) {
-      const baseUrl = window.location.origin + window.location.pathname;
-      const gas = (customGasUrl !== null ? customGasUrl : (appState.gasUrl || "")).trim();
-      if (gas && gas.startsWith("https://")) {
+      const baseUrl = window.location.href.split("?")[0].split("#")[0];
+      const gas = String(customGasUrl !== null ? customGasUrl : (appState.gasUrl || "")).trim();
+      if (gas && (gas.startsWith("https://") || gas.startsWith("http://"))) {
         return `${baseUrl}?mode=admin&gas=${encodeURIComponent(gas)}`;
       }
       return `${baseUrl}?mode=admin`;
