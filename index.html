@@ -3708,7 +3708,8 @@ function doPost(e) {
         appState.requests.forEach(r => {
           if (!houseLocMap[r.house]) houseLocMap[r.house] = r;
         });
-        pclTbody.innerHTML = appState.parcels.map(p => {
+
+        const parcelRowsHtml = appState.parcels.map(p => {
           const match = houseLocMap[p.house];
           return `
             <tr>
@@ -3724,7 +3725,24 @@ function doPost(e) {
               </td>
             </tr>
           `;
-        }).join("") || `<tr><td colspan="7" class="empty-state">ยังไม่มีพัสดุรับเข้าประจำวันนี้</td></tr>`;
+        }).join("");
+
+        const unmatchedForParcelTable = latestReqs.filter(r => !r.matched);
+        const unmatchedRowsHtml = unmatchedForParcelTable.map(r => `
+          <tr style="background: rgba(245, 158, 11, 0.08);">
+            <td>${r.date}</td>
+            <td><strong>${escapeHtml(r.house)}</strong></td>
+            <td style="color: var(--warning); font-weight: 700;">ยังไม่มีพัสดุในระบบ</td>
+            <td>-</td>
+            <td>${escapeHtml(r.locationName)}</td>
+            <td><span class="badge badge-unmatched">ยังไม่มีพัสดุในระบบ</span></td>
+            <td style="text-align:right; white-space:nowrap;">
+              <button type="button" class="btn btn-danger btn-sm" onclick="deleteSingleRequest('${r.id}')">ลบ</button>
+            </td>
+          </tr>
+        `).join("");
+
+        pclTbody.innerHTML = (parcelRowsHtml + unmatchedRowsHtml) || `<tr><td colspan="7" class="empty-state">ยังไม่มีพัสดุรับเข้าประจำวันนี้</td></tr>`;
       }
 
       // Matched Houses Summary Table
