@@ -489,6 +489,7 @@
                   <input type="file" id="parcelExcelInput" accept=".xlsx,.xls,.csv" style="display:none;" onchange="handleParcelFileImport(event)">
                 </label>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="downloadParcelTemplate()">⬇️ ดาวน์โหลดเทมเพลตนำเข้า</button>
+                <button type="button" class="btn btn-danger btn-sm" onclick="handleDeleteAllDailyParcels()">🗑️ ลบพัสดุประจำวันทั้งหมด</button>
               </div>
             </div>
             <form id="singleParcelForm" onsubmit="handleSaveSingleParcel(event)" style="background: var(--surface-alt); padding: 14px; border-radius: 8px; border: 1px solid var(--border); margin-bottom: 16px;">
@@ -571,6 +572,7 @@
                 <button type="button" class="btn btn-secondary btn-sm" onclick="downloadRequestTemplate()">⬇️ ดาวน์โหลดเทมเพลตนำเข้า</button>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="exportRequestsToExcel()">📊 ส่งออกประวัติคำขอทั้งหมด (.xlsx)</button>
                 <button type="button" class="btn btn-danger btn-sm" onclick="handleDeleteAllMatchedRequests()">🗑️ ลบคำขอที่จับคู่สำเร็จแล้วทั้งหมด</button>
+                <button type="button" class="btn btn-danger btn-sm" onclick="handleDeleteAllRequests()">🗑️ ลบคำขอทั้งหมด</button>
               </div>
             </div>
 
@@ -1729,6 +1731,13 @@ function doPost(e) {
     }
 
     // ==================== USER PORTAL REQUEST SUBMIT ====================
+    function isHouseAlreadyReportedToday(house, dateStr = getTodayDateString()) {
+      return (appState.reportHistory || []).some(rep => {
+        const repDate = String(rep.timestamp || "").slice(0, 10);
+        return repDate === dateStr && Array.isArray(rep.houses) && rep.houses.includes(house);
+      });
+    }
+
     async function handleUserRequestSubmit(e) {
       e.preventDefault();
       const errBox = document.getElementById("userFormError");
@@ -1750,6 +1759,13 @@ function doPost(e) {
       if (!formattedHouse || !selectedLocationName) {
         errBox.textContent = "กรุณากรอกบ้านเลขที่และเลือกจุดรับพัสดุ";
         errBox.classList.remove("hidden");
+        return;
+      }
+
+      if (isHouseAlreadyReportedToday(formattedHouse, getTodayDateString())) {
+        errBox.textContent = `ข้ามรายการ: บ้านเลขที่ ${formattedHouse} ได้ออกรายงานจ่ายพัสดุไปแล้วในวันนี้`;
+        errBox.classList.remove("hidden");
+        showNoticeModal("ข้ามรายการคำขอซ้ำ", `บ้านเลขที่ ${formattedHouse} ได้ออกรายงานจ่ายพัสดุไปแล้วในวันนี้ ระบบจึงข้ามรายการนี้ให้อัตโนมัติ`);
         return;
       }
 
@@ -2039,77 +2055,22 @@ function doPost(e) {
       });
     }
 
-    function handleParcelFileImport(event) {
-      const file = event.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = function(evt) {
-        try {
-          const data = new Uint8Array(evt.target.result);
-          const workbook = XLSX.read(data, { type: "array" });
-          const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { defval: "" });
-          let added = 0;
-          let skipped = 0;
-          rows.forEach(r => {
-            const vals = Object.values(r || {});
-            const house = formatHouseNumber(r["บ้านเลขที่"] ?? r["House"] ?? vals[0] ?? "");
-            const carrier = sanitizeInput(r["เลขอ้างอิง"] ?? r["Tracking"] ?? r["Reference"] ?? vals[1] ?? "");
-            const recipient = sanitizeInput(r["ประเภทพัสดุ"] ?? vals[2] ?? "") || "กล่องพัสดุ";
-            if (house && carrier && !isDuplicateParcelEntry(house, carrier)) {
-              appState.parcels.push({
-                id: "pcl-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
-                house,
-                carrier,
-                recipient,
-                date: getTodayDateString()
-              });
-              added++;
-            } else {
-              skipped++;
-            }
-          });
-          reconcileRequestsAndParcels();
-          saveStateToStorage(true);
-          renderAll();
-          showNoticeModal("นำเข้าสำเร็จ", `เพิ่มพัสดุใหม่ ${added} รายการ (ข้ามข้อมูลซ้ำ/ไม่สมบูรณ์ ${skipped} รายการ)`);
-        } catch (err) {
-          showNoticeModal("ข้อผิดพลาด", "ไม่สามารถอ่านไฟล์ Excel ได้ กรุณาตรวจสอบรูปแบบไฟล์");
-        }
-        event.target.value = "";
-      };
-      reader.readAsArrayBuffer(file);
-    }
-
-    function downloadParcelTemplate() {
-      const wsData = [["บ้านเลขที่", "เลขอ้างอิง", "ประเภทพัสดุ"], ["62/0001", "6911-00012", "กล่องพัสดุ"]];
-      const ws = XLSX.utils.aoa_to_sheet(wsData);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "ParcelTemplate");
-      XLSX.writeFile(wb, "Template_Import_Parcels.xlsx");
-    }
-
-    function handleExportAndClearUnmatched() {
-      reconcileRequestsAndParcels();
-      const unmatchedList = appState.requests.filter(r => !r.matched);
-      if (unmatchedList.length === 0) {
-        showNoticeModal("ไม่มีรายการ", "ไม่มีคำขอตกค้างที่ยังไม่มีพัสดุในระบบ");
+    function handleDeleteAllDailyParcels() {
+      const count = appState.parcels.length;
+      if (count === 0) {
+        showNoticeModal("ไม่มีรายการ", "ไม่มีรายการพัสดุประจำวันให้ลบ");
         return;
       }
       showConfirmModal({
-        title: "ส่งออกรายงาน & เคลียร์คำขอ",
-        message: `ต้องการส่งออก Excel และเคลียร์คำขอที่ยังไม่มีพัสดุจำนวน ${unmatchedList.length} รายการใช่หรือไม่?`,
-        confirmText: "ส่งออก & เคลียร์",
+        title: "ยืนยันการลบพัสดุทั้งหมด",
+        message: `ต้องการลบรายการพัสดุประจำวันทั้งหมดจำนวน ${count} รายการใช่หรือไม่?`,
+        danger: true,
         onConfirm: () => {
-          const aoa = [["บ้านเลขที่", "สถานที่แจ้งรับ", "เบอร์โทร", "หมายเหตุ", "เวลาแจ้ง"]];
-          unmatchedList.forEach(r => aoa.push([r.house, r.locationName, r.phone, r.note || "-", `${r.date} ${r.time}`]));
-          const ws = XLSX.utils.aoa_to_sheet(aoa);
-          const wb = XLSX.utils.book_new();
-          XLSX.utils.book_append_sheet(wb, ws, "Unmatched");
-          XLSX.writeFile(wb, `Unmatched_Requests_${getTodayDateString()}.xlsx`);
-
-          appState.requests = appState.requests.filter(r => r.matched);
+          appState.parcels = [];
+          reconcileRequestsAndParcels();
           saveStateToStorage(true);
           renderAll();
+          showToast("🗑️ ลบรายการพัสดุประจำวันทั้งหมดแล้ว");
         }
       });
     }
@@ -2128,6 +2089,10 @@ function doPost(e) {
       const note = sanitizeInput(document.getElementById("admReqNoteInput")?.value) || "-";
 
       if (!house || !locationName) return;
+      if (!editId && isHouseAlreadyReportedToday(house, date)) {
+        showNoticeModal("ข้ามรายการคำขอซ้ำ", `บ้านเลขที่ ${house} ได้ออกรายงานจ่ายพัสดุไปแล้วในวันที่ ${date} ระบบจึงข้ามรายการนี้`);
+        return;
+      }
       if (editId) {
         const idx = appState.requests.findIndex(r => r.id === editId);
         if (idx !== -1) appState.requests[idx] = { ...appState.requests[idx], house, locationName, phone, date, note };
@@ -2209,7 +2174,7 @@ function doPost(e) {
             const phone = sanitizeInput(r["เบอร์โทร"] ?? r["Phone"] ?? vals[2] ?? "-");
             const date = sanitizeInput(r["วันที่แจ้ง"] ?? vals[3] ?? "") || getTodayDateString();
             const note = sanitizeInput(r["หมายเหตุ"] ?? vals[4] ?? "-");
-            if (house && locationName && !isDuplicateRequestEntry(date, house, locationName)) {
+            if (house && locationName && !isDuplicateRequestEntry(date, house, locationName) && !isHouseAlreadyReportedToday(house, date)) {
               appState.requests.push({
                 id: "req-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
                 house,
@@ -2272,47 +2237,22 @@ function doPost(e) {
       });
     }
 
-    function toggleSelectAllMatchedHouses(master) {
-      document.querySelectorAll(".matched-house-select-chk").forEach(chk => {
-        chk.checked = master.checked;
-      });
-    }
-
-    function handlePrintSelectedRequestsAndClear() {
-      const selected = document.querySelectorAll(".matched-house-select-chk:checked");
-      if (selected.length === 0) {
-        showNoticeModal("ยังไม่ได้เลือก", "กรุณาเลือกบ้านเลขที่ที่ต้องการออกรายงาน");
+    function handleDeleteAllRequests() {
+      const count = appState.requests.length;
+      if (count === 0) {
+        showNoticeModal("ไม่มีรายการ", "ไม่มีรายการคำขอให้ลบ");
         return;
       }
-      const houses = Array.from(selected).map(chk => chk.getAttribute("data-house"));
       showConfirmModal({
-        title: "ออกรายงานและเคลียร์รายการที่เลือก",
-        message: `สร้างรายงานจ่ายพัสดุสำหรับ ${houses.length} ห้อง และลบออกจากรายการรอดำเนินการใช่หรือไม่?`,
-        confirmText: "ออกรายงาน & ลบ",
+        title: "ยืนยันการลบคำขอทั้งหมด",
+        message: `ต้องการลบรายการคำขอทั้งหมดจำนวน ${count} รายการใช่หรือไม่?`,
+        danger: true,
         onConfirm: () => {
-          const houseSet = new Set(houses);
-          const frozenReqs = JSON.parse(JSON.stringify(appState.requests.filter(r => houseSet.has(r.house))));
-          const frozenPcls = JSON.parse(JSON.stringify(appState.parcels.filter(p => houseSet.has(p.house))));
-
-          const newReport = {
-            id: "rep-" + Date.now(),
-            timestamp: `${getTodayDateString()} ${getCurrentTimeString()}`,
-            houses,
-            requests: frozenReqs,
-            parcels: frozenPcls
-          };
-
-          if (!Array.isArray(appState.reportHistory)) appState.reportHistory = [];
-          appState.reportHistory.unshift(newReport);
-
-          appState.requests = appState.requests.filter(r => !(houseSet.has(r.house) && r.matched));
-          appState.parcels = appState.parcels.filter(p => !houseSet.has(p.house));
-
+          appState.requests = [];
           reconcileRequestsAndParcels();
           saveStateToStorage(true);
           renderAll();
-          switchAdminTab("tabReportA4");
-          showNoticeModal("สร้างรายงานสำเร็จ", "สร้างรายงานจ่ายพัสดุ A4 เรียบร้อยแล้ว");
+          showToast("🗑️ ลบรายการคำขอทั้งหมดแล้ว");
         }
       });
     }
