@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ระบบจัดการและแจ้งรับพัสดุนิติบุคคล</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📦</text></svg>">
   <!-- SheetJS สำหรับนำเข้า/ส่งออกไฟล์ Excel (.xlsx / .xls / .csv) จริง -->
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -1361,7 +1362,8 @@ function doPost(e) {
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
     }
 
     function sanitizeInput(rawVal) {
@@ -1390,7 +1392,12 @@ function doPost(e) {
     function getLatestRequestsOnly(requestsList) {
       const latestMap = {};
       (requestsList || []).forEach(r => {
-        if (!latestMap[r.house]) latestMap[r.house] = r;
+        if (!r || !r.house) return;
+        const key = r.house;
+        const currentTs = `${r.date || ""} ${r.time || ""}`;
+        if (!latestMap[key] || currentTs > `${latestMap[key].date || ""} ${latestMap[key].time || ""}`) {
+          latestMap[key] = r;
+        }
       });
       return Object.values(latestMap);
     }
@@ -2044,10 +2051,12 @@ function doPost(e) {
           const workbook = XLSX.read(data, { type: "array" });
           const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { defval: "" });
           let added = 0;
+          let skipped = 0;
           rows.forEach(r => {
-            const house = formatHouseNumber(r["บ้านเลขที่"] || r["House"] || Object.values(r)[0]);
-            const carrier = sanitizeInput(r["เลขอ้างอิง"] || r["Tracking"] || r["Reference"] || Object.values(r)[1]);
-            const recipient = sanitizeInput(r["ประเภทพัสดุ"] || Object.values(r)[2]) || "กล่องพัสดุ";
+            const vals = Object.values(r || {});
+            const house = formatHouseNumber(r["บ้านเลขที่"] ?? r["House"] ?? vals[0] ?? "");
+            const carrier = sanitizeInput(r["เลขอ้างอิง"] ?? r["Tracking"] ?? r["Reference"] ?? vals[1] ?? "");
+            const recipient = sanitizeInput(r["ประเภทพัสดุ"] ?? vals[2] ?? "") || "กล่องพัสดุ";
             if (house && carrier && !isDuplicateParcelEntry(house, carrier)) {
               appState.parcels.push({
                 id: "pcl-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
@@ -2057,12 +2066,14 @@ function doPost(e) {
                 date: getTodayDateString()
               });
               added++;
+            } else {
+              skipped++;
             }
           });
           reconcileRequestsAndParcels();
           saveStateToStorage(true);
           renderAll();
-          showNoticeModal("นำเข้าสำเร็จ", `นำเข้าพัสดุใหม่ ${added} รายการเรียบร้อยแล้ว`);
+          showNoticeModal("นำเข้าสำเร็จ", `เพิ่มพัสดุใหม่ ${added} รายการ (ข้ามข้อมูลซ้ำ/ไม่สมบูรณ์ ${skipped} รายการ)`);
         } catch (err) {
           showNoticeModal("ข้อผิดพลาด", "ไม่สามารถอ่านไฟล์ Excel ได้ กรุณาตรวจสอบรูปแบบไฟล์");
         }
@@ -2192,12 +2203,14 @@ function doPost(e) {
           const workbook = XLSX.read(data, { type: "array" });
           const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { defval: "" });
           let added = 0;
+          let skipped = 0;
           rows.forEach(r => {
-            const house = formatHouseNumber(r["บ้านเลขที่"] || r["House"] || Object.values(r)[0]);
-            const locationName = sanitizeInput(r["จุดรับพัสดุ"] || r["Location"] || Object.values(r)[1] || "หน้าห้องนิติบุคคล / Office");
-            const phone = sanitizeInput(r["เบอร์โทร"] || r["Phone"] || Object.values(r)[2] || "-");
-            const date = sanitizeInput(r["วันที่แจ้ง"] || Object.values(r)[3]) || getTodayDateString();
-            const note = sanitizeInput(r["หมายเหตุ"] || Object.values(r)[4] || "-");
+            const vals = Object.values(r || {});
+            const house = formatHouseNumber(r["บ้านเลขที่"] ?? r["House"] ?? vals[0] ?? "");
+            const locationName = sanitizeInput(r["จุดรับพัสดุ"] ?? r["Location"] ?? vals[1] ?? "หน้าห้องนิติบุคคล / Office");
+            const phone = sanitizeInput(r["เบอร์โทร"] ?? r["Phone"] ?? vals[2] ?? "-");
+            const date = sanitizeInput(r["วันที่แจ้ง"] ?? vals[3] ?? "") || getTodayDateString();
+            const note = sanitizeInput(r["หมายเหตุ"] ?? vals[4] ?? "-");
             if (house && locationName && !isDuplicateRequestEntry(date, house, locationName)) {
               appState.requests.push({
                 id: "req-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
@@ -2210,12 +2223,14 @@ function doPost(e) {
                 matched: false
               });
               added++;
+            } else {
+              skipped++;
             }
           });
           reconcileRequestsAndParcels();
           saveStateToStorage(true);
           renderAll();
-          showNoticeModal("นำเข้าคำขอสำเร็จ", `เพิ่มคำขอใหม่ ${added} รายการเรียบร้อยแล้ว`);
+          showNoticeModal("นำเข้าคำขอสำเร็จ", `เพิ่มคำขอใหม่ ${added} รายการ (ข้ามข้อมูลซ้ำ/ไม่สมบูรณ์ ${skipped} รายการ)`);
         } catch (err) {
           showNoticeModal("ข้อผิดพลาด", "ไม่สามารถอ่านไฟล์ Excel คำขอได้");
         }
@@ -2589,8 +2604,8 @@ function doPost(e) {
       const pad = parseInt(document.getElementById("genPad").value, 10);
       const exclude = new Set(sanitizeInput(document.getElementById("genExclude").value).split(",").map(n => parseInt(n.trim(), 10)));
 
-      if (end < start || end - start > 5000) {
-        showNoticeModal("ช่วงตัวเลขไม่ถูกต้อง", "กรุณาระบุเลขสิ้นสุดมากกว่าเลขเริ่มต้น (ไม่เกิน 5,000 รายการต่อครั้ง)");
+      if (isNaN(start) || isNaN(end) || start < 1 || end < start || end - start > 5000) {
+        showNoticeModal("ช่วงตัวเลขไม่ถูกต้อง", "กรุณาระบุเลขเริ่มต้นและสิ้นสุดเป็นตัวเลขที่ถูกต้อง (ไม่เกิน 5,000 รายการต่อครั้ง)");
         return;
       }
 
@@ -2995,6 +3010,16 @@ function doPost(e) {
       }
     }
 
+    async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
+      const controller = new AbortController();
+      const id = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await fetch(url, { ...options, signal: controller.signal });
+      } finally {
+        clearTimeout(id);
+      }
+    }
+
     async function pushStateToGoogleSheetsCloud(manual = false) {
       if (!appState.gasUrl) {
         if (manual) showNoticeModal("ยังไม่ได้ตั้งค่า URL", "กรุณาระบุ Google Apps Script Web App URL ก่อนส่งข้อมูล");
@@ -3002,14 +3027,16 @@ function doPost(e) {
       }
       isPushingToCloud = true;
       try {
-        await fetch(appState.gasUrl, {
+        await fetchWithTimeout(appState.gasUrl, {
           method: "POST",
           mode: "no-cors",
           headers: { "Content-Type": "text/plain;charset=utf-8" },
           body: JSON.stringify({ action: "sync_state", state: appState })
-        });
-        addConnectionLog("Google Sheets Cloud", "ส่งข้อมูลขึ้น Google Sheets สำเร็จ", true);
-        if (manual) showNoticeModal("ส่งข้อมูลสำเร็จ", "ส่งข้อมูลปัจจุบันขึ้น Google Sheets เรียบร้อยแล้ว");
+        }, 12000);
+        addConnectionLog("Google Sheets Cloud", "ส่งคำสั่งบันทึกข้อมูลขึ้น Google Sheets แล้ว (โหมด no-cors)", true);
+        if (manual) {
+          showNoticeModal("ส่งคำสั่งซิงค์แล้ว", "ส่งข้อมูลขึ้น Google Sheets เรียบร้อยแล้ว แนะนำกด '🔄 ดึงข้อมูลล่าสุดจาก Cloud' เพื่อยืนยันว่าข้อมูลอัปเดตตรงกัน 100%");
+        }
       } catch (err) {
         addConnectionLog("Google Sheets Cloud", `ส่งข้อมูลล้มเหลว: ${err.message}`, false);
         if (manual) showNoticeModal("ส่งข้อมูลล้มเหลว", err.message);
@@ -3031,8 +3058,15 @@ function doPost(e) {
       const reqStartTs = Date.now();
       try {
         const sep = appState.gasUrl.includes("?") ? "&" : "?";
-        const res = await fetch(`${appState.gasUrl}${sep}action=get_state&t=${Date.now()}`);
-        const json = await res.json();
+        const res = await fetchWithTimeout(`${appState.gasUrl}${sep}action=get_state&t=${Date.now()}`, {}, 10000);
+        if (!res.ok) throw new Error(`HTTP ${res.status}: เซิร์ฟเวอร์ตอบกลับผิดพลาด`);
+        const text = await res.text();
+        let json;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          throw new Error("URL นี้ไม่ได้ส่งข้อมูลกลับเป็น JSON (กรุณาตรวจสอบว่า Deploy เป็น Anyone และลงท้ายด้วย /exec)");
+        }
         const cloudData = json.data || json;
         if (cloudData && !cloudData.empty && typeof cloudData === "object") {
           const cloudTs = Number(cloudData.lastUpdated || 0);
@@ -3061,8 +3095,9 @@ function doPost(e) {
           showNoticeModal("ยังไม่มีข้อมูลในชีต", "Google Sheets ยังไม่มีข้อมูลบันทึกไว้ แนะนำให้กด '⬆️ ส่งข้อมูลขึ้น Cloud' ก่อน");
         }
       } catch (err) {
-        addConnectionLog("Google Sheets Cloud", `ดึงข้อมูลไม่สำเร็จ: ${err.message}`, false);
-        if (manual) showNoticeModal("ดึงข้อมูลไม่สำเร็จ", `ไม่สามารถเชื่อมต่อ URL ได้: ${err.message}`);
+        const msg = err.name === "AbortError" ? "หมดเวลาเชื่อมต่อ (Timeout 10s)" : err.message;
+        addConnectionLog("Google Sheets Cloud", `ดึงข้อมูลไม่สำเร็จ: ${msg}`, false);
+        if (manual) showNoticeModal("ดึงข้อมูลไม่สำเร็จ", `ไม่สามารถเชื่อมต่อ URL ได้: ${msg}`);
       }
     }
 
